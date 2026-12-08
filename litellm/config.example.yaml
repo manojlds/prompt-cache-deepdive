@@ -1,0 +1,97 @@
+# Minimal LiteLLM proxy config showing the prompt-caching knobs.
+# Checked against LiteLLM 1.114.0 (BerriAI/litellm@eb9dffd4, 2026-12-05) and litellm-docs@4447b196.
+# Not run against live providers.
+#
+#   export ANTHROPIC_API_KEY=... OPENAI_API_KEY=... GEMINI_API_KEY=...
+#   export LITELLM_MASTER_KEY=sk-local-dev
+#   litellm --config litellm/config.example.yaml      # serves :4000
+#
+# Clients call it with the OpenAI SDK on /v1/chat/completions or the Anthropic SDK on /v1/messages.
+
+model_list:
+  # 1) Anthropic: nothing is cached unless the request carries cache_control, so the gateway adds it.
+  - model_name: claude
+    litellm_params:
+      model: anthropic/claude-sonnet-4-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      # Points are applied in order and stop at Anthropic's limit of 4 breakpoints.
+      # Breakpoints the client set itself count toward that limit, and LiteLLM never overwrites them
+      # (litellm/integrations/anthropic_cache_control_hook.py:1091-1151).
+      cache_control_injection_points:
+        # Tool definitions: the mark goes on the last cacheable tool (anthropic/common_utils.py:467).
+        - location: tool_config
+        # Every message whose role is "system" gets a mark on its last content block. These end up
+        # in Anthropic's top-level `system`.
+        - location: message
+          role: system
+        # A moving breakpoint on the newest message (negative indexes count from the end).
+        # Do not use `role: user` for this: a role point marks *every* user message from the
+        # oldest one onward until the 4-mark budget runs out, so the breakpoint stops advancing
+        # (hook.py:1184-1187).
+        - location: message
+          index: -1
+          # `control` is optional and defaults to {"type": "ephemeral"} (the 5 minute cache).
+          # ttl "1h" gives the 1 hour cache, which costs 2x input to write instead of 1.25x.
+          control:
+            type: ephemeral
+            ttl: "1h"
+
+  # 2) OpenAI: caching is automatic (prefixes of 1024+ tokens), so it needs no markers.
+  #    LiteLLM removes Anthropic-style cache_control before the request reaches api.openai.com
+  #    (llms/openai/chat/gpt_transformation.py:539-551, 581-594).
+  - model_name: gpt
+    litellm_params:
+      model: openai/gpt-5
+      api_key: os.environ/OPENAI_API_KEY
+      # prompt_cache_key and prompt_cache_retention are passed through to OpenAI (gpt_transformation.py:306-307).
+      # Usually the client sets them per request (OpenAI SDK: extra_body={"prompt_cache_key": "...",
+      # "prompt_cache_retention": "24h"}). Setting one here applies it to every call to this deployment.
+      # Untested at deployment level:
+      # prompt_cache_retention: "24h"
+  #
+  # GPT-5.6 and newer also accept explicit breakpoints. For those models the same injection
+  # points are written as `prompt_cache_breakpoint` markers, and LiteLLM adds
+  # prompt_cache_options: {mode: implicit} unless one is already set:
+  # - model_name: gpt-5.6
+  #   litellm_params:
+  #     model: openai/gpt-5.6
+  #     api_key: os.environ/OPENAI_API_KEY
+  #     cache_control_injection_points:
+  #       - location: message
+  #         role: system
+  #     prompt_cache_options: {mode: explicit, ttl: 30m}
+
+  # 3) Gemini 2.5 and newer cache repeated prefixes implicitly, at no extra cost, with no markers.
+  #    Do NOT add cache_control_injection_points here unless you want explicit caching.
+  #    With them, LiteLLM moves the marked prefix (system + tools + earlier turns) into a separate
+  #    `cachedContents` resource, which Google bills storage for, and sends only `cachedContent: <name>`
+  #    (llms/vertex_ai/context_caching/vertex_ai_context_caching.py:530-694).
+  - model_name: gemini
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+
+litellm_settings:
+  # A switch for the whole gateway: when a Claude request carries no cache_control and the model has no
+  # configured injection points, add a mark on the system prompt and one on the last message
+  # (hook.py:1582-1629). Covers Claude on anthropic/, bedrock/, vertex_ai/ and azure_ai/
+  # (llms/anthropic/common_utils.py:423-436). The docs still list only anthropic/ and bedrock/.
+  enable_anthropic_prompt_caching: false
+  # anthropic_prompt_caching_ttl: "1h"     # the TTL for those automatic marks ("5m" or "1h")
+  #
+  # OpenAI and Azure only: move system and developer messages to the front of the list. This keeps
+  # the cached prefix stable when a client sends a system message partway through a conversation.
+  # Off by default (litellm/__init__.py:347). Note that it changes the order of the conversation.
+  # openai_system_messages_first: true
+
+router_settings:
+  # Needed only when one model_name has several deployments (keys, accounts, regions).
+  # "prompt_caching" sends a request to the deployment that last served the same cacheable prefix.
+  #   The key is a SHA-256 chain over that prefix, from the tools to the last marked block.
+  # "deployment_affinity" pins on the API key and is meant for providers that cache implicitly.
+  # "session_affinity" pins on x-litellm-session-id or the client's own session header.
+  # Pins are kept in the router cache. Add Redis to share them across proxy instances.
+  optional_pre_call_checks: ["prompt_caching"]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

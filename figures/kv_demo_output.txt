@@ -1,0 +1,41 @@
+<|im_start|>system
+You are a careful coding agent. You can read files, run shell commands and edit code. Prefer small diffs. Explain what you changed and why. Tools: read_file(path) returns a file. run(cmd) runs a shell command. edit(path, old, new) replaces text in a file.<|im_end|>
+<|im_start|>user
+Why does median fail on an empty list?<|im_end|>
+<|im_start|>assistant
+
+== 1. The prompt as tokens
+system message: 72 tokens, question: 18 tokens, total: 90
+first 12 tokens: ['<|im_start|>', 'system', '\n', 'You', ' are', ' a', ' careful', ' coding', ' agent', '.', ' You', ' can']
+last 8 tokens: [' list', '?', '<|im_end|>', '\n', '<|im_start|>', 'ass', 'istant', '\n']
+
+== 2. The KV cache prefill leaves behind
+30 layers; each keeps keys (1, 3, 90, 64) and values (1, 3, 90, 64) (batch, KV heads, tokens, head size), dtype torch.bfloat16
+9 query heads share 3 KV heads
+measured: 2,073,600 bytes for 90 tokens = 22.5 KiB per token
+worked out: 2 (key, value) x 30 layers x 3 KV heads x 64 numbers x 2 bytes = 23,040 bytes = 22.5 KiB per token
+100k tokens = 2.1 GiB
+  for scale, Llama 3.1 8B     128 KiB/token -> 100k tokens =  12.2 GiB
+  for scale, Llama 3.1 70B    320 KiB/token -> 100k tokens =  30.5 GiB
+  for scale, Llama 3.1 405B   504 KiB/token -> 100k tokens =  48.1 GiB
+
+== 3. Reusing the system prompt's cache
+from scratch: computed 90 tokens; with the cache: computed 18
+next token from scratch 'The', with the cache 'The'
+largest score difference: 0.375 (scores range -9.0 to 34.0)
+top 5 from scratch: ['The', 'When', 'On', 'I', 'A']
+top 5 with cache:   ['The', 'When', 'On', 'I', 'A']
+probability of the top token: 0.611 vs 0.621
+
+== 4. Change one token in the system prompt
+around it: ' small diffs. Explain what you changed and why.'
+90 tokens; token 30 changed from ' you' to ' banana'
+layer 0: positions changed = [30]
+layer 1: first changed position = 30, all after it changed: True
+any change before position 30 in any layer: False
+
+== 5. Put a timestamp in front
+timestamp tokens: ['1', '2', ':', '0', '4', '\n'], inserted after 3 tokens: ['<|im_start|>', 'system', '\n']
+6 token(s) added; tokens whose K and V are unchanged in every layer: 3 of 90 (the 3 before the timestamp: True)
+
+figures written to ../figures

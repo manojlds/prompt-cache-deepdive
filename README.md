@@ -1,0 +1,39 @@
+# prompt-cache-deepdive
+
+The companion repo for the stacktoheap series *Prompt Caching Deep Dive*, starting with
+[Part 1: Inside the KV Cache](https://stacktoheap.com/blog/2026/12/08/prompt-caching-part-1/). Later parts cover
+Anthropic and Claude Code, then OpenAI, the other harnesses and LiteLLM. Everything was run or read between 2026-12-05
+and 2026-12-08.
+
+| Folder | What it is |
+|---|---|
+| `kv-demo/` | `kv_demo.py`: a small real chat model (SmolLM2-135M-Instruct, bfloat16, CPU or GPU) and one prompt, showing what a KV cache holds, that reusing it gives the same answer, and why only a prefix can be reused. Writes the figures in `figures/`. |
+| `proxy/` | `record.mjs`: a pass-through recording proxy for Anthropic, OpenAI and the ChatGPT/Codex backend. `prefix_diff.py`: checks that each captured request starts with the previous one, and names the first difference. `markers.py`: lists where `cache_control` sits in an Anthropic request. |
+| `litellm/` | `what_litellm_sends.py`: one OpenAI-format request with cache marks through LiteLLM to six models, recorded in-process with nothing sent. `config.example.yaml`: a proxy config with the caching knobs explained. |
+| `notes/` | What each harness and LiteLLM do, from their source with file:line references (`pi.md`, `opencode.md`, `codex.md`, `litellm.md`), the provider docs (`providers.md`), and the captured traffic (`captures.md`). |
+| `experiments/sample-project/` | The one-file repo every harness was asked about. |
+
+## Run it
+
+```bash
+# The KV cache on a small model
+cd kv-demo && uv venv .venv
+uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv/bin/python transformers matplotlib numpy
+.venv/bin/python kv_demo.py
+
+# Record a harness (Claude Code here) and check its prefix
+node proxy/record.mjs --port 8899 --out captures/claude-code &
+cd experiments/sample-project && git init -q && git add -A && git commit -qm init
+ANTHROPIC_BASE_URL=http://127.0.0.1:8899 claude -p "Read stats.py and tell me what median does with an empty list."
+cd ../.. && python3 proxy/prefix_diff.py captures/claude-code && python3 proxy/markers.py captures/claude-code/*-request.json
+
+# What LiteLLM sends
+cd litellm && uv venv .venv && uv pip install --python .venv/bin/python litellm
+.venv/bin/python what_litellm_sends.py
+```
+
+How to route Codex, pi and OpenCode through the proxy is in `notes/captures.md`.
+
+`captures/` is gitignored: raw requests contain each harness's full system prompt, your paths and account metadata.
+The proxy never writes credential headers, but read a capture before sharing it.
