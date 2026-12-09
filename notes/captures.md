@@ -126,3 +126,138 @@ Same setup and prompts as the interactive session, then `/compact`, then "Add a 
 - After: `messages[0]` is the summary, `messages[1]` an empty system message carrying `output_config`, then the last
   answer verbatim, the reminders and `/compact` record with the new prompt, then the environment message and
   `tool_addition` blocks again. Billing header `.00e` -> `.d7c`; tools + system still read (20,105).
+
+## Claude Code, custom system prompts (recorded 2026-12-08, Part 2)
+
+Same question each time ("In one word, what language is stats.py written in?"), sessions one after another. Captures
+in `captures/claude-code-sysprompt/`. Tools identical in all interactive runs (20) and all `-p` runs (12).
+
+| Mode | Flag | `system[1]` | First request read | Wrote |
+|---|---|---|---:|---:|
+| `-p` | none | "You are a Claude agent, built on Anthropic's Claude Agent SDK." | 0 | 22,617 |
+| `-p` | `--system-prompt` | same | 11,258 | 9,714 |
+| `-p` | `--append-system-prompt` | "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK." | 0 | 22,637 |
+| `-p` | none, again | default | 22,617 | 0 |
+| interactive | none | "You are Claude Code, Anthropic's official CLI for Claude." | 0 | 32,691 |
+| interactive | `--system-prompt` | same | 18,398 | 12,649 |
+| interactive | `--append-system-prompt` | same | 18,398 | 14,386 |
+
+The reads of 11,258 and 18,398 are the entry ending at `system[1]`'s marker: tools + billing header + identity line.
+`--system-prompt` replaces `system[2]`; `--append-system-prompt` appends to it (interactive), and in `-p` also swaps the
+identity line, so it falls back to nothing.
+
+## Codex, gpt-6-luna, HTTP and WebSocket (recorded 2026-12-09, for Part 3)
+
+Codex CLI 0.174.0, `-m gpt-6-luna`, ChatGPT login, `codex exec` then `codex exec resume` in a fresh copy of
+`experiments/sample-project`. Two prompts: what `median` does with an empty list, then make `mean` and `median` raise
+`ValueError`. Codex sends no `prompt_cache_options`, so the backend runs in implicit mode. Every response reported
+`cache_write_tokens: 0`. Raw captures: `captures/codex-luna-http`, `captures/codex-luna-ws` (gitignored).
+
+**HTTP** (proxy answers the WebSocket upgrade with 426). Every request resends the full input; each one is the
+previous one plus new items (checked item by item, ids included).
+
+| Req | Turn | `x-codex-turn-state` | Input | Cached | Sent after previous finished |
+|---|---|---|---:|---:|---|
+| 003 | 1, first | none | 14,818 | 11,264 | — |
+| 004 | 1 | A | 21,504 | 11,264 | 0.4 s |
+| 005 | 1 | A | 21,663 | 14,592 | 0.0 s |
+| 007 | 2, first (resumed, new process) | none | 23,908 | 11,264 | 8.9 s |
+| 008 | 2 | B | 24,089 | 21,504 | 0.1 s |
+
+**WebSocket** (`--websocket 1`, frames recorded as they pass).
+
+| Req | What | Items sent | Input | Cached |
+|---|---|---:|---:|---:|
+| 003 | prewarm: `generate: false`, no input, no tools | 0 | 2 | 0 |
+| 004 | turn 1, first | 7 (all) | 14,841 | 11,264 |
+| 005 | | 3 (new only) | 21,369 | 11,264 |
+| 006 | | 1 | 21,499 | 14,720 |
+| 008 | prewarm on the resumed process's new socket | 0 | 2 | 0 |
+| 009 | turn 2, first | 16 (all) | 23,752 | 21,376 |
+| 010 | | 1 | 23,870 | 23,552 |
+| 011 | | 1 | 24,035 | 21,248 |
+| 012 | | 1 | 24,173 | 23,808 |
+
+- 11,264 is the stable start every session shares (tools, base prompt, skills, multi-agent blocks).
+- The request right after the first one of a turn read only that start in both runs (HTTP 004, WS 005), though
+  its input begins with the whole previous request. The one after that read up to the end of the request two back
+  (HTTP 005: 14,592 = 003's 14,818 rounded down to 128; WS 006: 14,720 ≈ 004's 14,841). One reading: a request's
+  cache write is not yet readable by a request sent within a second of it finishing. Not proven by two runs.
+- The first request of a turn carries no `x-codex-turn-state`; later ones replay it (sticky routing within a turn).
+  HTTP 007 (first of turn 2) read only the 11,264 start; WS 009 read 21,376.
+- After the first tool call, Codex appends a developer message, an `additional_tools` item (28,719 characters:
+  apps/connector tools that arrived late) and a `<tools>` developer message after the tool result: the tool list is
+  extended at the end, not rewritten at the start.
+- Over WebSocket every request after the prewarm carries `previous_response_id` and, once the socket has seen the
+  history, only the new items. `input_tokens` is still the full conversation, and `cached_tokens` behaves as over HTTP:
+  the socket saves resending bytes, not the cache lookup.
+- The prewarm sends no input and no tools and is billed 2 input tokens, so in this version it does not warm the
+  prompt cache.
+
+### The same question on the API (`experiments/openai-timing.mjs`, 2026-12-09)
+
+Responses API with an API key, `gpt-6-luna`, a unique ~11,000-token developer message, `prompt_cache_key` set, no
+cache options (implicit mode). Each request is the previous one plus new items.
+
+- Shape `user`, gaps 0, 0, 5, 15, 60, 0 s: every request read all of the previous request but 3 tokens (11,338 of
+  11,341, …, 12,913 of 12,916) and wrote only the new ~315 tokens, with no wait at all. Writes are reported
+  (`cache_write_tokens`), unlike on the ChatGPT backend.
+- Shape `tool` (function call + output each request), no waits: the same, all but 3 tokens read.
+- Shape `tool+developer` (a developer message after each output, like Codex's late-tool notices): each request
+  missed that trailing developer message (~50 tokens) and re-wrote it. The implicit breakpoint sits at the end of
+  the tool output, as the docs say ("the last tool response in a group").
+
+So on the API there is no delay before a write can be read. The Codex misses (a whole previous request, thousands of
+tokens) are not explained by the cache needing time; they come from the ChatGPT backend's routing or accounting, or
+something else in Codex's requests that the API run doesn't reproduce.
+
+### Codex on the API, and pi on the ChatGPT backend (2026-12-09)
+
+**Codex with an API key** (`codex login --with-api-key` into a temporary `CODEX_HOME`, `openai_base_url` =
+proxy `/openai/v1`, HTTP after a 426; capture `captures/codex-luna-api`). Same two prompts, `gpt-6-luna`. Requests
+have the same shape as on the ChatGPT backend (`additional_tools` at the head), but no late connector tools and no
+`x-codex-turn-state` header.
+
+| Req | Input | Cached | Written (30m) |
+|---|---:|---:|---:|
+| 001 prompt 1 | 13,534 | 0 | 13,531 |
+| 002 | 13,672 | 13,531 | 138 |
+| 003 | 13,841 | 13,669 | 169 |
+| 004 prompt 2, resumed | 13,942 | 13,838 | 101 |
+| 005 | 14,220 | 13,939 | 278 |
+
+Every request read all of the previous request but 3 tokens, including the first request of the resumed turn.
+
+**pi 1.8.0, `openai-codex/gpt-6-luna`** (ChatGPT login; temporary `~/.pi/agent/models.json` with
+`providers.openai-codex.baseUrl` = proxy `/chatgpt`, removed after; WebSocket passed through; `pi -p --session-id`
+twice; capture `captures/pi-luna-codex`). Same `prompt_cache_key` and `session_id` on every request, no
+`prompt_cache_options`; deltas with `previous_response_id` on a socket, full input on a new one.
+
+| Req | Input | Cached |
+|---|---:|---:|
+| 001 prompt 1 | 1,871 | 0 |
+| 002 | 1,920 | 1,792 |
+| 003 | 2,020 | 1,792 (not 002's 1,920) |
+| 004 prompt 2, new process | 2,084 | 0 |
+| 005 | 2,320 | 1,920 |
+
+So the misses follow the backend, not the harness: two harnesses on the ChatGPT backend miss the previous request
+(and sometimes everything, on a new process), and Codex itself on the API does not. The ChatGPT backend also never
+reports writes.
+
+**pi 1.8.0, `openai/gpt-6-luna` with an API key** (a temporary, empty `--agent-dir` holding only
+`providers.openai.baseUrl` = proxy `/openai/v1`, removed after; HTTP; capture `captures/pi-luna-api`, requests
+003–007, 001–002 being 400s from a first attempt). With the user's normal agent dir, pi's saved ChatGPT sign-in for
+`openai` wins over `OPENAI_API_KEY` ("subscription sharing") and refused the request with
+`subscription_sharing_unsupported_capability`.
+
+| Req | Input | Cached | Written (30m) |
+|---|---:|---:|---:|
+| 003 prompt 1 | 1,558 | 0 | 1,555 |
+| 004 | 1,610 | 1,555 | 52 |
+| 005 | 1,710 | 1,607 | 100 |
+| 006 prompt 2, new process | 1,783 | 1,707 | 73 |
+| 007 | 1,935 | 1,780 | 152 |
+
+Every request read all of the previous one but 3 tokens. Four runs now: both harnesses read everything on the API, and
+both miss on the ChatGPT backend.
