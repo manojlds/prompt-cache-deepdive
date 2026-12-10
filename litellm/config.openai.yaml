@@ -1,0 +1,18 @@
+# LiteLLM proxy for the Part 4 runs: one OpenAI model, sent through the
+# recording proxy so we can see exactly what LiteLLM sends to OpenAI.
+#
+#   node ../proxy/record.mjs --port 8920 --websocket 1 --out ../captures/litellm-openai-codex &
+#   OPENAI_API_KEY=... .venv/bin/litellm --config config.openai.yaml --port 4000
+#
+# Harnesses then use http://127.0.0.1:4000/v1 with the master key below as
+# their API key. The master key only guards this local proxy.
+
+model_list:
+  - model_name: gpt-6-luna
+    litellm_params:
+      model: openai/gpt-6-luna
+      api_base: http://127.0.0.1:8920/openai/v1
+      api_key: os.environ/OPENAI_API_KEY
+
+general_settings:
+  master_key: sk-litellm-local

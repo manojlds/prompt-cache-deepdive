@@ -70,7 +70,7 @@ function decode(buf, encoding) {
 
 // Pull every object that looks like token usage out of a response body,
 // whether it is one JSON document or an SSE stream of them.
-function findUsage(text) {
+function findUsage(text, { sse = text.includes("data:") } = {}) {
   const found = [];
   const visit = (node) => {
     if (!node || typeof node !== "object") return;
@@ -79,7 +79,7 @@ function findUsage(text) {
     for (const v of Object.values(node)) if (v && typeof v === "object" && v !== node.usage) visit(v);
   };
   const tryParse = (s) => { try { visit(JSON.parse(s)); } catch {} };
-  if (text.includes("data:")) {
+  if (sse) {
     for (const line of text.split("\n")) {
       if (line.startsWith("data:")) tryParse(line.slice(5).trim());
     }
@@ -210,7 +210,8 @@ server.on("upgrade", (req, socket, head) => {
     const fromServer = frameReader((text) => {
       let msg; try { msg = JSON.parse(text); } catch { return; }
       if (!current || !/^response\.(completed|failed|incomplete)$|^error$/.test(msg.type)) return;
-      const usage = findUsage(text);
+      // a WebSocket message is one JSON document, never SSE, even if it contains "data:"
+      const usage = findUsage(text, { sse: false });
       fs.writeFileSync(path.join(OUT, `${current}-usage.json`), JSON.stringify(usage, null, 2));
       if (msg.type !== "response.completed") fs.writeFileSync(path.join(OUT, `${current}-error.txt`), text.slice(0, 4000));
       console.log(`${current} ws ${msg.type} usage=${JSON.stringify(usage.at(-1) ?? {})}`);

@@ -261,3 +261,108 @@ reports writes.
 
 Every request read all of the previous one but 3 tokens. Four runs now: both harnesses read everything on the API, and
 both miss on the ChatGPT backend.
+
+## Through LiteLLM to OpenAI (recorded 2026-12-09, for Part 4)
+
+LiteLLM 1.113.0 proxy (`litellm/config.openai.yaml`: one model, `openai/gpt-6-luna`, `api_base` = the recording proxy
+on `/openai/v1`), bound to 127.0.0.1:4000, master key `sk-litellm-local`. Harnesses used `http://127.0.0.1:4000/v1`
+with that key. The recording proxy sits between LiteLLM and OpenAI, so the captures are what OpenAI received.
+
+**Codex 0.174, `gpt-6-luna`, two prompts** (temporary `CODEX_HOME`; capture `captures/litellm-openai-codex`).
+LiteLLM accepted Codex's WebSocket on `/v1/responses` and opened its own to OpenAI (`/v1/responses?model=gpt-6-luna`).
+
+| Req | What | Items sent | Input | Read | Written |
+|---|---|---:|---:|---:|---:|
+| 001 | prewarm | 0 | 2 | 0 | 0 |
+| 002 | turn 1 | 7 | 13,551 | 0 | 13,548 |
+| 003 | after a tool call | 1 | 13,683 | 13,548 | 132 |
+| 004 | after another | 1 | 13,847 | 13,680 | 164 |
+| 005 | prewarm, new process | 0 | 2 | 0 | 0 |
+| 006 | turn 2 | 15 | 13,938 | 13,844 | 91 |
+| 007 | after the edit | 1 | 14,217 | 13,935 | 279 |
+| 008 | after a check | 1 | 14,484 | 14,214 | 267 |
+
+**pi 1.8, `openai/gpt-6-luna`, two prompts** (temporary `--agent-dir` with `providers.openai.baseUrl` = LiteLLM,
+`OPENAI_API_KEY` = the master key; HTTP + SSE; capture `captures/litellm-openai-pi`): 7 requests, each read everything
+the previous one wrote (1,554 → 1,605 → 1,705 → 1,781 → 1,956 → 2,098), all writes 30-minute.
+
+**What LiteLLM changed on the way** (compared with the direct API captures `codex-luna-api-ws/002` and
+`pi-luna-api/003`):
+- Request bodies: nothing. Same top-level fields, same `prompt_cache_key`, same input items in the same order
+  (`additional_tools`, developer messages, encrypted reasoning, `configuration_update`); the only differences are
+  the project path and each run's own session id.
+- Headers: LiteLLM drops the harness's own headers. Codex loses `session-id`, `thread-id`, `x-client-request-id`,
+  `openai-beta`, `originator` and its `x-codex-*` headers; pi loses `session-id`, `x-client-request-id` and the SDK's
+  `x-stainless-*` headers. On the API this did not matter: routing to the cache follows `prompt_cache_key`, in the body.
+- Cache: same as direct. Every request read everything the previous one wrote.
+
+## Chat Completions through LiteLLM (recorded 2026-12-10, for Part 4)
+
+`experiments/litellm-chat.mjs <model> <variant> [effort]` against LiteLLM 1.113.0 (`litellm/config.chat.yaml`), recording
+proxy behind it. Five requests: ~11k-token system prompt + question, two tool calls, answer + second question, one
+more tool call. Variants: `plain` (no hints), `key` (`prompt_cache_key`), `breakpoints` (Anthropic-style `cache_control` on
+the system message and the last message). Captures: `captures/litellm-chat/<model>-<variant>[-effort]/`.
+
+**OpenAI** (`gpt-6-luna`, `gpt-5.6-luna`, `gpt-5.4-mini`): the cache held in every case. Each request read everything
+the previous one wrote; variant made no difference.
+- With `reasoning_effort: "low"` and function tools, LiteLLM did not call Chat Completions at all: it sent
+  `/v1/responses` (its bridge, `litellm/responses/bridge_check.py`: function tools + active reasoning on GPT-5.4+).
+  The `cache_control` breakpoints were dropped on that path; `prompt_cache_key` was kept.
+- With `reasoning_effort: "none"`, LiteLLM sent `/v1/chat/completions`, with the `cache_control` breakpoints passed through
+  as-is. OpenAI accepted and ignored them.
+- `gpt-6-luna` (from turn 1): wrote 11,275, then read 11,275 → 11,554 → 11,833 → 12,048.
+- `gpt-5.4-mini` (older model, no writes reported): read in 128-token steps, 11,136 → 11,392 → 11,776 → 11,904
+  (effort low); with effort none, 10,880 → 11,392 → 11,392 → 11,904.
+
+**Anthropic** (`claude-haiku-5-5`, LiteLLM sends `/v1/messages`):
+- `plain`: nothing cached. 0 read, 0 written on all five requests (16,041 → 17,567 input).
+- `breakpoints`: LiteLLM translated the breakpoints: system → a system text block with a breakpoint; the last message → a breakpoint on its text
+  block (user) or on the text block inside the `tool_result` (tool message). Wrote 16,034, then read 16,034 → 16,439 →
+  16,860 → 17,148.
+- `cache_control_injection_points` in the deployment config (system message + `index: -1`), with a plain client:
+  the same breakpoints (on the `tool_result` block itself), the same numbers (16,033 → 17,147).
+- LiteLLM's `prompt_tokens` for Anthropic includes the cached and written tokens (Anthropic's `input_tokens` excludes
+  them).
+
+### Thinking through Chat Completions (`experiments/litellm-chat-live.mjs`, effort medium)
+
+A real tool loop: the model's own assistant messages go back. Turn 1 asks it to read pages 1 and 2 and count
+words, turn 2 to read page 3 and recount. Captures `captures/litellm-chat/<model>-<variant>-medium/`.
+
+- `reasoning_effort: "medium"` → Anthropic `thinking: {type: "adaptive", display: "summarized"}`,
+  `output_config: {effort: "medium"}`. On a trivial task Sonnet did not think at all (adaptive).
+- LiteLLM returns Claude's thinking as `thinking_blocks` on the assistant message and OpenAI's reasoning as
+  `reasoning_items` (with `encrypted_content`; the gpt-6-luna request still went to `/v1/responses`). Sent back
+  unchanged, they reach the provider intact: the Sonnet thinking block had its 1,047-char summary and 8,508-char
+  signature; gpt-6-luna got 8 reasoning items back.
+- `claude-sonnet-5-5 breakpoints`: wrote 15,826; read 15,826 → 16,682 → 18,612. Turn 2 wrote 1,930 (answer with thinking +
+  new question). `plain`: 0 read, 0 written, with thinking on too.
+- `gpt-6-luna plain` (reasoning kept): read 11,123 → 11,699 → 15,733; turn 2 input grew by the ~4,000 reasoning tokens.
+- `-strip` (only role, content, tool_calls sent back; thinking/reasoning dropped): the cache still held
+  (Sonnet 15,827 → 16,683 → 16,775; luna 11,122 → 11,698 → 11,740), because the dropped blocks were output of the
+  previous request and never part of a cached prefix. Later requests were smaller (Sonnet turn 2: 16,779 vs 18,616
+  input) and the model lost its earlier reasoning. Not exercised: dropping a thinking block that preceded a tool call
+  in the same turn (in these runs the tool-calling requests did not think).
+
+### OpenAI cache settings on Chat Completions (direct, 2026-12-10)
+
+- Explicit mode works on Chat Completions: `prompt_cache_options: {mode: "explicit"}` plus
+  `prompt_cache_breakpoint: {mode: "explicit"}` on a `text` content part of the developer message. First request
+  wrote 9,010; a second with a different question read 9,010.
+- `prompt_cache_key` and `prompt_cache_retention: "24h"` were accepted on Chat Completions (`gpt-6-luna`,
+  `gpt-5.4-mini`).
+- Through LiteLLM with `reasoning_effort: "none"`, the `key` variant reached `/v1/chat/completions` with
+  `prompt_cache_key` kept; same cache numbers as plain.
+- `claude-haiku-5-5 key` (effort none): LiteLLM refused the request: `UnsupportedParamsError: anthropic does not
+  support parameters: ['prompt_cache_key']`. With `drop_params: true` in the request (`DROP_PARAMS=1`), the key was
+  removed before Anthropic and nothing was cached (0 read, 0 written; 16,040 → 17,566).
+
+### OpenAI's own breakpoint through LiteLLM (2026-12-10)
+
+System message as a text part with `prompt_cache_breakpoint: {mode: "explicit"}`, plus `prompt_cache_options: {mode: "explicit"}`,
+two requests with different questions. Captures `captures/litellm-chat/{gpt-6-luna-openai-bp-*,claude-openai-bp*}`.
+- `gpt-6-luna`, reasoning low (→ `/v1/responses`) and none (→ `/v1/chat/completions`): both fields passed unchanged.
+  Wrote 9,039 / read 9,039 (low); wrote 9,121 / read 9,121 (none).
+- `claude-haiku-5-5`: LiteLLM turned the breakpoint into `cache_control` on the system text, but passed
+  `prompt_cache_options` on to Anthropic: 400 "prompt_cache_options: Extra inputs are not permitted". Same with
+  `drop_params: true`. Breakpoint without the options: wrote 14,415, then read 14,415.

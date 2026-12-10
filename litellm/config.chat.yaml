@@ -1,0 +1,50 @@
+# LiteLLM proxy for the Part 4 Chat Completions runs. Every model is sent
+# through the recording proxy, so we can see what LiteLLM sends upstream.
+#
+#   node ../proxy/record.mjs --port 8920 --out ../captures/litellm-chat/<run> &
+#   OPENAI_API_KEY=... .venv/bin/litellm --config config.chat.yaml --host 127.0.0.1 --port 4000
+#
+# Clients use http://127.0.0.1:4000/v1/chat/completions with the master key.
+
+model_list:
+  - model_name: gpt-6-luna
+    litellm_params:
+      model: openai/gpt-6-luna
+      api_base: http://127.0.0.1:8920/openai/v1
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: gpt-5.6-luna
+    litellm_params:
+      model: openai/gpt-5.6-luna
+      api_base: http://127.0.0.1:8920/openai/v1
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: gpt-5.4-mini
+    litellm_params:
+      model: openai/gpt-5.4-mini
+      api_base: http://127.0.0.1:8920/openai/v1
+      api_key: os.environ/OPENAI_API_KEY
+
+  - model_name: claude-haiku-5-5
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_base: http://127.0.0.1:8920/anthropic
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: claude-sonnet-5-5
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_base: http://127.0.0.1:8920/anthropic
+      api_key: os.environ/ANTHROPIC_API_KEY
+  # The same model with LiteLLM adding the marks: on the system message and on
+  # the last message of every request.
+  - model_name: claude-haiku-5-5-injected
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_base: http://127.0.0.1:8920/anthropic
+      api_key: os.environ/ANTHROPIC_API_KEY
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -1
+
+general_settings:
+  master_key: sk-litellm-local
