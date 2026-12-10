@@ -7,7 +7,7 @@ and 2026-12-10.
 
 | Folder | What it is |
 |---|---|
-| `kv-demo/` | `kv_demo.py`: a small real chat model (SmolLM2-135M-Instruct, bfloat16, CPU or GPU) and one prompt, showing what a KV cache holds, that reusing it gives the same answer, and why only a prefix can be reused. Writes the figures in `figures/`. |
+| `kv-demo/` | `kv_demo.py`: a small real chat model (SmolLM2-135M-Instruct, bfloat16, on CPU) and one prompt, showing what a KV cache holds, that reusing it gives the same answer, and why only a prefix can be reused. Writes the figures in `figures/`. `kv_timing.py`: times the model on a GPU, from scratch and with the cache, for the table in Part 1. |
 | `proxy/` | `record.mjs`: a pass-through recording proxy for Anthropic, OpenAI and the ChatGPT/Codex backend. `prefix_diff.py`: checks that each captured request starts with the previous one, and names the first difference. `markers.py`: lists where `cache_control` sits in an Anthropic request. |
 | `litellm/` | `what_litellm_sends.py`: one OpenAI-format request with cache marks through LiteLLM to six models, recorded in-process with nothing sent. `config.example.yaml`: a proxy config with the caching knobs explained. `config.openai.yaml` and `config.chat.yaml`: the proxy configs for the Part 4 runs, with every model sent through the recording proxy. |
 | `notes/` | What each harness and LiteLLM do, from their source with file:line references (`pi.md`, `opencode.md`, `codex.md`, `litellm.md`), the provider docs (`providers.md`), and the captured traffic (`captures.md`). |
