@@ -366,3 +366,115 @@ two requests with different questions. Captures `captures/litellm-chat/{gpt-6-lu
 - `claude-haiku-5-5`: LiteLLM turned the breakpoint into `cache_control` on the system text, but passed
   `prompt_cache_options` on to Anthropic: 400 "prompt_cache_options: Extra inputs are not permitted". Same with
   `drop_params: true`. Breakpoint without the options: wrote 14,415, then read 14,415.
+
+## pi on Anthropic (recorded 2026-12-12, for Part 2)
+
+**pi 1.10.0, `anthropic/claude-haiku-5-5` with an API key** (a temporary `--agent-dir` holding only
+`providers.anthropic.baseUrl` = proxy `/anthropic`; `pi -p --session-id`, two prompts in a copy of
+`experiments/sample-project`; capture `captures/pi-anthropic-haiku`).
+
+Three breakpoints, no `ttl` (5 minutes): the `write` tool (the last real tool; a `__pi_deferred_placeholder__` tool with
+`defer_loading: true` follows it), the one system block, and the last block of the conversation. After each user
+message, an empty `role: "system"` message with `output_config: {effort: "medium"}`; top-level `output_config.effort`
+is `low`. Betas: `mid-conversation-output-config-2026-07-01`, `thinking-binding-controls-2026-08-01`,
+`inline-tools-2026-09-15`. The system prompt ends with the skills, the model and the cwd; no date.
+
+| Req | Prompt | Read | Written (5m) | Uncached |
+|---|---:|---:|---:|---:|
+| 001 prompt 1 | 3,092 | 0 | 3,088 | 4 |
+| 002 | 3,279 | 3,088 | 189 | 2 |
+| 003 prompt 2, new process | 3,429 | 3,277 | 148 | 4 |
+| 004 | 3,608 | 3,425 | 181 | 2 |
+
+**New sessions** (`captures/pi-anthropic-haiku-sessions`, started about two minutes after the run above, same folder):
+
+| Req | Session | Read | Written |
+|---|---|---:|---:|
+| 001 | 1, "In one word, what language is stats.py written in?" | 2,992 | 86 |
+| 002 | 2, the same prompt | 3,078 | 0 |
+| 003 | 3, a different prompt | 2,992 | 90 |
+| 006 | 4, `PI_CACHE_RETENTION=long` (all three breakpoints `ttl: "1h"`) | 0 | 3,074 (1h) |
+
+Session 4 did not read the live 5-minute entries for the same tools and system prompt. Requests 004, 005 and 007 are
+the follow-ups after tool calls in sessions 3 and 4.
+
+## Changing the effort mid-session (recorded 2026-12-12, for Part 2)
+
+**Claude Code 2.1.346**, `claude -p --session-id`, then `--resume` twice, with `--effort medium`, `high`, `low`
+(capture `captures/claude-code-effort`; 001, 004, 006 are side requests):
+
+| Req | Top-level effort | Effort messages | Read | Written |
+|---|---|---|---:|---:|
+| 002 | medium | m1 medium | 0 | 20,711 |
+| 003 | medium | m1 medium | 20,711 | 2,293 |
+| 005 | high | m1 medium, m7 high | 23,004 | 559 |
+| 007 | low | m1 medium, m7 high, m10 low | 23,563 | 75 |
+| 008 | low | the same | 23,638 | 2,246 |
+| 009 | low | the same | 25,884 | 119 |
+
+The top-level `output_config.effort` changed with each turn and the cache was still read in full.
+
+**pi 1.10.0 on `anthropic/claude-haiku-5-5`**, `--thinking` default, then `high`, then `off`
+(capture `captures/pi-anthropic-haiku-effort`): 003 (high) added `{role: system, content: [], output_config:
+{effort: high}}` and read 3,277, wrote 153. 005 (off) sent `thinking: {type: disabled}`, no top-level
+`output_config`, no `block_binding`, and none of the earlier effort messages; Anthropic answered 400, "Invalid
+`signature` in `thinking` block. The block is bound to a different conversation."
+
+## pi cache warming on Anthropic (recorded 2026-12-12, for Part 2)
+
+pi 1.10.0 source (`pi-ai/dist/cache-warming.js`, `pi-coding-agent/dist/core/cache-warmer.js`): a timer at 90% of the
+model's `promptCache` lifetime replays the last request with `maxTokens: 1`; it runs only when the expected saving is
+at least $0.05 (continuation probability 1 while the agent runs, 0.15 while idle; limits of 60 and 30 minutes).
+Catalog: `claude-*-5-5` declare `promptCache {short: 300, long: 3600}`; none of the 43 `openai` models declare one.
+
+**`anthropic/claude-sonnet-5-5`, one prompt:** read three ~49 KB text files, run `sleep 330`, answer. Two folders,
+run in parallel (captures `pi-anthropic-warm-on`, `pi-anthropic-warm-off`; the second with `{"cacheWarming":"off"}`
+in the agent dir's `settings.json`).
+
+| Req | Time | Warming on | Time | Warming off |
+|---|---|---|---|---|
+| 001 | 20:08:03 | read 0, wrote 3,141 | 20:08:03 | read 0, wrote 3,141 |
+| 002 | 20:08:06 | read 3,141, wrote 58,141 | 20:08:05 | read 3,141, wrote 58,318 |
+| 003 | 20:12:36 | `max_tokens: 1`: read 61,282, wrote 0 | 20:13:36 | read 1,310, wrote 60,231 |
+| 004 | 20:13:39 | read 61,282, wrote 82 | | |
+
+The 1,310 read in the "off" session is the tools entry (same tools, different cwd in the system prompt), kept alive
+by the "on" session's requests.
+
+## OpenCode 2.5.1 and pi 1.10.0 (recorded 2026-12-12, for Parts 2 and 3)
+
+`opencode upgrade` reported 2.5.1 as already the latest. OpenCode ran with its own `XDG_*` directories, `--standalone`
+and a project `opencode.json` that points the provider's `baseURL` at the proxy (`transport: "http"` for OpenAI).
+
+**OpenCode on Anthropic, `claude-haiku-5-5`** (`opencode-anthropic-haiku`; the turn 2 run reused the folder, so
+001–002 are turn 2 and 003 is turn 1's second request; turn 1's first request and the title request were overwritten
+and their numbers below come from the first run's output). 12 tools, 4 system blocks, breakpoints on the last tool
+(`execute`), `system[0]`, `system[3]` and the last message block. `system[2]` holds Code Mode, skills, the date and
+`<env>`. No `output_config`.
+
+| Request | Read | Wrote | Uncached |
+|---|---:|---:|---:|
+| Turn 1 | 0 | 11,129 | 4 |
+| Turn 1, after `read` | 11,129 | 239 | 2 |
+| Turn 2 (`-c`, new process) | 11,368 | 175 | 4 |
+| Turn 2, after `edit` | 11,543 | 207 | 2 |
+| Title request (no tools, thinking disabled) | 0 | 633 | 4 |
+
+New sessions (`opencode-anthropic-haiku-sessions`, `-folder`): same folder read 11,033 / wrote 86; same prompt again
+read 11,119 / wrote 0; another folder read 5,416 / wrote 5,705.
+
+**OpenCode on OpenAI, `gpt-6-luna`** (`opencode-openai-luna`, `-session2`): 11 tools in `tools`, one developer
+message, `prompt_cache_key` = session id, no `reasoning`. Inputs 6,873 / 6,954 / 7,071 / 7,134 / 7,308 / 7,551 /
+7,686 / 7,811, each reading all but 3 tokens of the previous request's input. New session: cached 0, wrote 6,870.
+The title request (447 tokens) went to model `gpt-6-luna-healthcare` and was never cached.
+
+**pi 1.10.0 on OpenAI, `gpt-6-luna`** (`pi-luna-api-1.10`): same request shape as 1.8. Inputs 1,591 / 1,644 / 1,744 /
+1,807 / 1,959; cached 0 / 1,588 / 1,641 / 1,741 / 1,804. New session: cached 0, wrote 1,588.
+
+**OpenCode warming** (`opencode-anthropic-warm`; read from the 2.5.1 binary, then run). Off unless `warming` is set
+(top level, or `settings.cache.warming` per provider): `true` or `{prompt, interval, duration}`; defaults: interval
+`auto` (90% of the model's `cache.ttl`, else 4 minutes), duration 30 minutes; stops after a keep-alive with
+read < write; skipped for sessions with a parent. With `{"interval":"20 seconds","duration":"3 minutes"}` and a
+75-second `sleep`: turn 1 wrote 11,137; keep-alives at +20/+40/+60 s (`max_tokens: 32000`, a user message
+"This is a keep-alive request…") read 11,137 / 11,170 / 11,170 and wrote 33 / 0 / 0, 4 output tokens each; the
+request after the sleep read 11,137 and wrote 202. Not run: `settings.cache.ttl`, `setCacheKey`.
