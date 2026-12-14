@@ -13,6 +13,7 @@
 //   /anthropic  -> https://api.anthropic.com
 //   /openai     -> https://api.openai.com
 //   /chatgpt    -> https://chatgpt.com/backend-api
+//   /opencode-go -> https://opencode.ai/inference/go
 // Anything else is forwarded to https://api.anthropic.com, so a bare
 // ANTHROPIC_BASE_URL=http://127.0.0.1:8899 works too.
 //
@@ -43,6 +44,7 @@ const ROUTES = [
   ["/anthropic", "https://api.anthropic.com"],
   ["/openai", "https://api.openai.com"],
   ["/chatgpt", "https://chatgpt.com/backend-api"],
+  ["/opencode-go", "https://opencode.ai/inference/go"],
 ];
 const SECRET_HEADERS = /^(authorization|x-api-key|cookie|chatgpt-account-id|openai-organization|openai-project|x-goog-api-key)$/i;
 

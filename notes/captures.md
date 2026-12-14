@@ -478,3 +478,64 @@ read < write; skipped for sessions with a parent. With `{"interval":"20 seconds"
 75-second `sleep`: turn 1 wrote 11,137; keep-alives at +20/+40/+60 s (`max_tokens: 32000`, a user message
 "This is a keep-alive request…") read 11,137 / 11,170 / 11,170 and wrote 33 / 0 / 0, 4 output tokens each; the
 request after the sleep read 11,137 and wrote 202. Not run: `settings.cache.ttl`, `setCacheKey`.
+
+## dsh (DeepSeek Harness) on DeepSeek V4.1 Flash through OpenCode Go (2026-12-14)
+
+`@deepseek-ai/dsh` 0.3.0-rc.2 (updated from 0.2.2-rc.5), `headless` profile, with a `--patch` overlay that sets the
+`llm-pi-ai` provider `opencode-go` to `baseURL: http://127.0.0.1:8931/opencode-go/openai/v1` and the default model to
+`opencode-go` / `deepseek-v4.1-flash` (catalog name "DeepSeek V4.1 Flash 1017"; pi-ai 1.10.0 is bundled). The proxy got a
+new route, `/opencode-go` → `https://opencode.ai/inference/go`. No DeepSeek API key was available, so nothing here went
+to api.deepseek.com; which upstream OpenCode Go uses for this model is not visible from outside. dsh's own default
+route is `deepseek-official` / `deepseek-flash`.
+
+**Request** (`dsh-opencode-go-flash`): `POST /openai/v1/chat/completions`; body keys `model`, `messages`, `tools` (23),
+`stream`, `stream_options`, `max_tokens: 384000`. No cache field of any kind. Messages: `system` (3,231 chars, no date,
+no cwd), the user prompt, then two `user` messages wrapped in `<system-reminder>`: session details (cwd, file policy,
+approvals, agent name) and the skills list. No date anywhere in the request. Header `x-opencode-session: session-<uuid>`
+(added by pi-ai's OpenCode provider). Assistant messages go back with `reasoning_content`. A separate title request
+(2 messages, no tools, `thinking: {type: "enabled"}`, `reasoning_effort: "low"`, 171 tokens) was never cached.
+
+**Turn by turn** (usage as OpenCode Go returns it: `prompt_tokens`, `prompt_tokens_details.cached_tokens`):
+
+| Request | Input | Cached |
+|---|---:|---:|
+| turn 1 | 6,403 | 0 |
+| after a tool call | 6,466 | 6,400 |
+| after another | 6,673 | 6,400 |
+| after a third | 6,871 | 6,656 |
+| turn 2 (`--session-id`, new process; `dsh-opencode-go-flash-turn2`) | 7,385 | 6,784 |
+| | 7,623 | 7,296 |
+| | 7,857 | 7,552 |
+| | 8,109 | 7,808 |
+
+Every cached count is the previous request's input rounded down to a multiple of 128; the previous reply is not
+cached until it is sent back. OpenCode's `list_cost` matches $0.15/M input, $0.003/M cached, $0.60/M output, no write
+cost. Turn 2 was run with `--approval-policy never --permission-mode workspace-write`; dsh left the first session
+reminder in place and appended a new one after the new prompt ("It replaces earlier versions of this context").
+
+**New sessions, same folder**: the same prompt (request byte-identical to the first session's;
+`dsh-opencode-go-flash-session3`) read 512 of 6,403; a different prompt (`-session4`) read 0; a run with the same
+prompt but `--approval-policy never` (`-session2`, differs in the session reminder) read 640 of 6,405. After the first
+request each session cached as above (6,400 on its second request).
+
+**Probe** (`experiments/opencode-go-probe.mjs`, the captured first request with a fresh first line, non-streaming,
+`max_tokens: 16`):
+
+| Request | `x-opencode-session` | Input | Cached |
+|---|---|---:|---:|
+| fresh | A | 6,410 | 0 |
+| same | A | 6,410 | 6,400 |
+| same | B | 6,410 | 0 |
+| same | B | 6,410 | 6,400 |
+| same | none | – | 400 `MissingSessionID`: "Request is missing x-opencode-session and cannot be routed efficiently" |
+| last message changed | A | 6,060 | 6,016 |
+| user prompt changed | A | 6,406 | 5,760 |
+| first tool's description changed | A | 6,416 | 896 |
+| last tool's description changed | A | 6,416 | 5,632 |
+
+So the token order is system prompt, tools, messages, and a session reads only what was written under its own
+session header. The 512 and 640 partial reads of new sessions are unexplained (possibly a prefix of dsh's system
+prompt written by another session on the same route).
+
+**Lifetime** (`experiments/opencode-go-ttl.mjs`, one session, same request): 0 of 6,413 on the first send; 6,400
+after 5 seconds, after 5 minutes more, and after 20 minutes more. Longer gaps were not tried.
