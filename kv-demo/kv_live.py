@@ -1,7 +1,7 @@
 """A live, step-by-step version of kv_demo.py for showing to an audience.
 
-    .venv/bin/python kv_live.py            # pauses for Enter between steps
-    .venv/bin/python kv_live.py --no-pause # runs straight through
+    uv run kv_live.py            # pauses for Enter between steps
+    uv run kv_live.py --no-pause # runs straight through
 
 Same model (SmolLM2-135M-Instruct, bfloat16, CPU) and same prompt as kv_demo.py. Four steps:
 

@@ -1,6 +1,6 @@
 """What a prompt cache actually stores, shown on one small real model and one prompt.
 
-    .venv/bin/python kv_demo.py
+    uv run kv_demo.py
 
 Uses HuggingFaceTB/SmolLM2-135M-Instruct (a Llama-architecture chat model with RoPE and
 grouped-query attention) on CPU in bfloat16, the 16-bit format models are usually served in, and one prompt: a short agent

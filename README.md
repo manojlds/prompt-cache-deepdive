@@ -17,11 +17,9 @@ and 2026-12-10.
 
 ```bash
 # The KV cache on a small model
-cd kv-demo && uv venv .venv
-uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
-uv pip install --python .venv/bin/python transformers matplotlib numpy
-.venv/bin/python kv_demo.py
-.venv/bin/python kv_live.py     # the same thing step by step, for showing live: press Enter between steps, then edit the prompt
+cd kv-demo && uv sync
+uv run kv_demo.py
+uv run kv_live.py     # the same thing step by step, for showing live: press Enter between steps, then edit the prompt
 
 # Record a harness (Claude Code here) and check its prefix
 node proxy/record.mjs --port 8899 --out captures/claude-code &
@@ -30,8 +28,7 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:8899 claude -p "Read stats.py and tell me wh
 cd ../.. && python3 proxy/prefix_diff.py captures/claude-code && python3 proxy/markers.py captures/claude-code/*-request.json
 
 # What LiteLLM sends
-cd litellm && uv venv .venv && uv pip install --python .venv/bin/python litellm
-.venv/bin/python what_litellm_sends.py
+cd litellm && uv run --with litellm what_litellm_sends.py
 ```
 
 How to route Codex, pi and OpenCode through the proxy is in `notes/captures.md`.
