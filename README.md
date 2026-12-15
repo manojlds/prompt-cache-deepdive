@@ -21,6 +21,7 @@ cd kv-demo && uv venv .venv
 uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
 uv pip install --python .venv/bin/python transformers matplotlib numpy
 .venv/bin/python kv_demo.py
+.venv/bin/python kv_live.py     # the same thing step by step, for showing live: press Enter between steps, then edit the prompt
 
 # Record a harness (Claude Code here) and check its prefix
 node proxy/record.mjs --port 8899 --out captures/claude-code &
