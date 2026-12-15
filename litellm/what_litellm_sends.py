@@ -1,7 +1,7 @@
 """Send one OpenAI-format request with cache marks through LiteLLM to five
 providers, and record what each provider would actually receive.
 
-    .venv/bin/python what_litellm_sends.py
+    uv run --with litellm what_litellm_sends.py
 
 Nothing leaves the machine: httpx's transport is patched in-process, so
 LiteLLM builds its real requests against the real provider URLs (its
