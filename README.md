@@ -31,7 +31,8 @@ cd ../.. && python3 proxy/prefix_diff.py captures/claude-code && python3 proxy/m
 cd litellm && uv run --with litellm what_litellm_sends.py
 
 # Caching through a LiteLLM endpoint, live: the same request to a Claude, a GPT and a DeepSeek, side by side
-LITELLM_BASE_URL=https://your-litellm-host LITELLM_API_KEY=sk-... uv run cache_live.py
+cp .env.example .env    # then set LITELLM_BASE_URL and LITELLM_API_KEY in it
+uv run cache_live.py
 ```
 
 How to route Codex, pi and OpenCode through the proxy is in `notes/captures.md`.

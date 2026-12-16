@@ -1,7 +1,6 @@
 """A live, step-by-step look at prompt caching through a LiteLLM endpoint, for showing to an audience.
 
-    export LITELLM_BASE_URL=https://your-litellm-host    # default http://127.0.0.1:4000
-    export LITELLM_API_KEY=sk-...
+    cp .env.example .env                                 # then set LITELLM_BASE_URL and LITELLM_API_KEY in it
     uv run cache_live.py                                 # picks a Claude Sonnet, a GPT and a DeepSeek from the endpoint
     uv run cache_live.py claude-sonnet-5-5 gpt-5.6 deepseek-chat   # or name the models, as the endpoint calls them
     uv run cache_live.py --no-pause                      # runs the four steps straight through, then stops
@@ -14,7 +13,8 @@ what the provider reported: input tokens, how many were read from its cache, how
 3. Add Anthropic-style cache marks and send twice more.
 4. Change things yourself: put a clock in the system prompt, change a word, ask a follow-up.
 
-It needs only the standard library. Every run starts its system prompt with a new session id, so
+The two settings come from the environment or from a .env file beside this script; the environment
+wins. It needs only the standard library. Every run starts its system prompt with a new session id, so
 nothing from an earlier run is in any cache. Replies are capped at 300 tokens.
 """
 
@@ -26,6 +26,14 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+
+# A .env file beside this script is read first. A variable already set in the environment wins.
+_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.exists(_ENV):
+    for _line in open(_ENV):
+        _name, _eq, _value = _line.strip().removeprefix("export ").partition("=")
+        if _eq and not _name.startswith("#"):
+            os.environ.setdefault(_name.strip(), _value.strip().strip("'\""))
 
 BASE = os.environ.get("LITELLM_BASE_URL", "http://127.0.0.1:4000").rstrip("/").removesuffix("/v1")
 KEY = os.environ.get("LITELLM_API_KEY", "")
@@ -182,7 +190,7 @@ def main():
     try:
         models = pick_models()
     except Exception as e:  # noqa: BLE001
-        sys.exit(f"Could not list models at {BASE}: {e}\nSet LITELLM_BASE_URL and LITELLM_API_KEY, or name the models.")
+        sys.exit(f"Could not list models at {BASE}: {e}\nSet LITELLM_BASE_URL and LITELLM_API_KEY, in the environment or in a .env file beside this script.")
     state = State()
 
     print(f"\n{BOLD}== 1. The request{OFF}\n")
