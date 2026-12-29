@@ -14,6 +14,9 @@
 //   /openai     -> https://api.openai.com
 //   /chatgpt    -> https://chatgpt.com/backend-api
 //   /opencode-go -> https://opencode.ai/inference/go
+//   /gemini     -> https://generativelanguage.googleapis.com
+// With --upstream URL, everything is forwarded there instead (for clients such as
+// agy that take a host but not a path: CLOUD_CODE_URL=http://127.0.0.1:8899).
 // Anything else is forwarded to https://api.anthropic.com, so a bare
 // ANTHROPIC_BASE_URL=http://127.0.0.1:8899 works too.
 //
@@ -45,12 +48,14 @@ const ROUTES = [
   ["/openai", "https://api.openai.com"],
   ["/chatgpt", "https://chatgpt.com/backend-api"],
   ["/opencode-go", "https://opencode.ai/inference/go"],
+  ["/gemini", "https://generativelanguage.googleapis.com"],
 ];
 const SECRET_HEADERS = /^(authorization|x-api-key|cookie|chatgpt-account-id|openai-organization|openai-project|x-goog-api-key)$/i;
 
 let counter = 0;
 
 function route(url) {
+  if (args.upstream) return { upstream: args.upstream, rest: url };
   for (const [prefix, upstream] of ROUTES) {
     if (url === prefix || url.startsWith(prefix + "/")) {
       return { upstream, rest: url.slice(prefix.length) || "/" };
@@ -102,7 +107,7 @@ const server = http.createServer((req, res) => {
 
     let bodyText = "";
     try { bodyText = decode(raw, req.headers["content-encoding"]).toString("utf8"); } catch { bodyText = ""; }
-    const isModelCall = /messages|responses|completions|generateContent/.test(rest) && req.method === "POST";
+    const isModelCall = /messages|responses|completions|generateContent|interactions/i.test(rest) && req.method === "POST";
     if (isModelCall && bodyText) {
       try {
         fs.writeFileSync(path.join(OUT, `${n}-request.json`), JSON.stringify(JSON.parse(bodyText), null, 2));

@@ -591,3 +591,42 @@ one but 3 tokens, and no late connector tools appeared. A second session with an
 developer message after the tool result: `<tools> Added deferred tool namespaces: - mcp__notes </tools>`. No second
 `additional_tools` item and no definitions. 003: input 11,542, read 11,432, wrote 86, uncached 24. 004: input 11,685, read 11,518,
 wrote 164 (includes the 21), uncached 3.
+
+## Antigravity CLI (`agy`) 1.6.5, Gemini 4 Neon medium (recorded 2026-12-29, for Part 4)
+
+Signed in with a Google account, so this is Antigravity's backend, not the public Gemini API. `CLOUD_CODE_URL=http://127.0.0.1:<port>`
+(undocumented; found in the binary) with `proxy/record.mjs --upstream https://daily-cloudcode-pa.googleapis.com`, and `--no-server` so that
+no shared server answers instead. Headless (`-p`), resumed with `--conversation <id>`. Captures `captures/agy165-*` (gitignored);
+`agy165-test` holds four sessions, because its proxy was still on the port when the next three runs started.
+
+Request: `{model, requestType, request: {systemInstruction, tools, contents, generationConfig, labels, sessionId}}`. No cache fields.
+15 tools and the system prompt are about 11,690 tokens. The last lines of the system prompt hold the folder, the conversation ID and a path with the ID.
+
+**Main session** (`agy165-test`, conversation 34874707): input 11,837 / 12,143 / 12,603 / 13,497 / 13,729, read 0 / 9,642 / 10,096 / 10,556 / 11,450.
+Reads are the previous input minus 2,047, or the end of the system prompt (about 11,690) once at least 2,050 tokens follow it. The first
+follow-up reads to about 2,048 before the end of the system prompt.
+
+**First requests**: 27 sessions with the same tools; one read 9,634 (`agy165-gap150-a`), the rest 0.
+
+**Resumed in a new process**, seconds from the last response to the next request: 10 sessions at 19 s or less all read about 10,000; 34 s: one 10,008,
+one 0; 49, 49, 64, 78, 154 and 305 s: 0.
+In the same process, waiting for a background `sleep` (`agy165-tool*`): 44 s read 10,601, 46 s read 10,605, 106 s read 11,015, 226 s read 0.
+
+**Effort / model** (resumed after 4 s): medium to high read 0 of 12,606; Neon to Helium read 0 of 12,428.
+
+**`/compact`** (`requestType: checkpoint`): after 4 s it read 10,095 of 13,528 and 10,061 of 13,540; after 78 s it read 0 of 14,862. The next request read 0
+in all three (12,703 / 12,595 / 12,980), with tools and system prompt unchanged. With `-p`, `/compact` was twice taken as an ordinary prompt instead.
+
+**MCP** (`agy165-late`): three generic tools and an `<mcp_servers>` list of names in the system prompt. A server that takes 5 s to start was in the first request.
+
+**Sub-agent** (`agy165-subagent`): own system prompt, 6 tools, no parent conversation: 5,632 / 5,803 / 6,016 / 6,730, read 0 / 3,416 / 3,756 / 3,969.
+
+**With an API key** (`agy165-api-a`, `-b`; `--settings '{"modelProvider":"gemini"}'`, `GOOGLE_GEMINI_BASE_URL` = the proxy with `--upstream
+https://generativelanguage.googleapis.com`): input 11,764 / 12,185 / 12,794 / 13,725 / 13,955, read 0 / 9,567 / 10,138 / 11,615 / 11,615.
+
+**`experiments/gemini-probe.mjs`** on the public API: unfinished, the project reached its spending cap. Same tools and system prompt, other prompt, 5 s later:
+0 read in 3 of 3 pairs. Different conversation ID: 0 in 4 of 4. But a plain second turn 5 s later also read 0 in 3 of 4 (9,747 in the other), so
+the probe can't tell a sharing rule from an unreliable cache. Idle and compaction were not measured.
+Second round, at most two at a time: plain second turn after 5 s on a new connection 2 of 4 hit, on the same connection 1 of 4; after 1 s 1 of 4; streaming, medium
+thinking and a turn 400 tokens longer 3 of 4. With the first round, 8 of 20 follow-ups hit (this is in Part 4). A repeat of agy's first prompt (`agy165-apirep1`)
+hit: 9,570 of 12,045. New sessions with the same ID: 0 in 4 of 4 pairs over both rounds. Then 429 "to prevent exceeding its monthly spending cap" again, with two runs in parallel.
