@@ -539,3 +539,55 @@ prompt written by another session on the same route).
 
 **Lifetime** (`experiments/opencode-go-ttl.mjs`, one session, same request): 0 of 6,413 on the first send; 6,400
 after 5 seconds, after 5 minutes more, and after 20 minutes more. Longer gaps were not tried.
+
+## Codex 0.180.0, gpt-6-luna (recorded 2026-12-28, for Part 3)
+
+Replaces the 0.174 numbers in Part 3. API key in a temporary `CODEX_HOME`, the same two prompts, fresh copies of
+`experiments/sample-project`. Captures `captures/codex180-*` (gitignored). Every request left 3 tokens uncached unless noted.
+
+**HTTP** (`codex180-http`): the first five input items (tools, four developer messages) are 10,827 tokens by the token counter.
+
+| Req | Input | Read | Written |
+|---|---:|---:|---:|
+| 001 prompt 1 | 11,183 | 0 | 11,180 |
+| 002 | 11,283 | 11,180 | 100 |
+| 003 | 11,430 | 11,280 | 147 |
+| 004 prompt 2, resumed | 11,568 | 11,427 | 138 |
+| 005 | 11,709 | 11,565 | 141 |
+| 006 | 11,831 | 11,706 | 122 |
+| 007 | 12,087 | 11,828 | 256 |
+
+**New session** (`codex180-newsession`): first request read 0, wrote 11,180.
+
+**WebSocket** (`codex180-ws`): no prewarm frame (0.174 sent one with `generate: false`). The first request on each
+connection sends all items, later ones only new items with `previous_response_id`, `store: false` throughout. Reads:
+0, 11,180, 11,288, 11,418 (new process, new socket), 11,547.
+
+**Sub-agents:** same `prompt_cache_key` as the parent.
+- Default (`codex180-subagent`): `fork_turns` defaults to `all` (`multi_agents_v2/spawn.rs`), so the child starts with the
+  parent's conversation, then its role and task. First request: input 12,100, read 11,207 (all the parent had written), wrote 131,
+  762 uncached (the developer and agent messages after the last eligible message).
+- `fork_turns: "none"` (`codex180-subagent-none`): input 11,017, read 0, wrote 10,953. Its `<multi_agent_role>` differs.
+
+**`/compact`** (interactive; `codex180-compact2`, `features.fast_mode=false`):
+
+| Req | Input | Read | Written | Uncached |
+|---|---:|---:|---:|---:|
+| 007 last before | 12,351 | 12,060 | 288 | 3 |
+| 008 compaction (`compaction_trigger` at the end) | 12,426 | 12,348 | 0 | 78 |
+| 009 first after | 11,511 | 0 | 11,508 | 3 |
+
+009's input: tools, base prompt, **the first user prompt**, skills, multi-agent role, multi-agent mode, environment, the second
+prompt, the `compaction` item, the new prompt. The initial developer group now ends after the base prompt, where nothing was written.
+An earlier run (`codex180-compact`) also read 0, but the TUI had switched to `service_tier: priority` for that request.
+The TUI also sends a separate request for a session title (own key, about 7,400 tokens, read 0).
+
+**ChatGPT sign-in** (`codex180-chatgpt`, HTTP): inputs 13,315 / 13,392 / 13,522 / 13,602 / 13,754 / 13,897, reads 9,600 / 13,312 /
+13,389 / 13,519 / 13,599 / 13,751, writes always reported as 0. Unlike 0.174 on 2026-12-09, every request read all of the previous
+one but 3 tokens, and no late connector tools appeared. A second session with another first prompt (`codex180-chatgpt-b`) also read
+9,600 on its first request.
+
+**Late tools** (`codex180-latetools`, API key): a stdio MCP server that answers `initialize` after 5 s. Request 003 ends with a
+developer message after the tool result: `<tools> Added deferred tool namespaces: - mcp__notes </tools>`. No second
+`additional_tools` item and no definitions. 003: input 11,542, read 11,432, wrote 86, uncached 24. 004: input 11,685, read 11,518,
+wrote 164 (includes the 21), uncached 3.
